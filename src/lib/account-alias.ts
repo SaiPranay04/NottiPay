@@ -1,6 +1,7 @@
 export const ACCOUNT_ALIASES: Record<string, { kind: string; currency: string; name?: string }> = {
   acc_cash_gbp: { kind: "cash", currency: "GBP", name: "Cash" },
   acc_forex: { kind: "card", currency: "GBP" },
+  acc_revolut: { kind: "card", currency: "GBP", name: "Revolut" },
   acc_uk_bank: { kind: "bank", currency: "GBP", name: "UK bank" },
   acc_in_bank: { kind: "bank", currency: "INR", name: "Indian bank" },
   acc_cash_inr: { kind: "cash", currency: "INR" },

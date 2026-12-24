@@ -15,6 +15,7 @@ const Create = z.object({
   merchant: z.string().min(1),
   note: z.string().optional(),
   occurred_at: z.string().optional(),
+  type: z.enum(["expense", "income"]).optional(),
 });
 
 const Patch = z.object({
@@ -78,16 +79,19 @@ export async function POST(req: Request) {
 
   const fx = getFxCache();
   const amount = parsed.data.amount_minor;
+  const type = parsed.data.type || "expense";
   const currency = parsed.data.currency || account.currency;
   const occurred = parsed.data.occurred_at || londonToday();
   const amountInr =
     currency === "GBP" ? convertGbpToInr(amount, fx.gbp_in_inr) : amount;
+  const nextBalance =
+    type === "income" ? account.balance_minor + amount : account.balance_minor - amount;
 
   const { data: row, error } = await supabase
     .from("transactions")
     .insert({
       user_id: user.id,
-      type: "expense",
+      type,
       status: "posted",
       account_id: account.id,
       amount_minor: amount,
@@ -110,7 +114,7 @@ export async function POST(req: Request) {
 
   const { error: balanceError } = await supabase
     .from("accounts")
-    .update({ balance_minor: account.balance_minor - amount })
+    .update({ balance_minor: nextBalance })
     .eq("id", account.id)
     .eq("user_id", user.id);
 

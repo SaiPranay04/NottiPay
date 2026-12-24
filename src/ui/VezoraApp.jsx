@@ -475,6 +475,7 @@ const ACCOUNT_WORDS = {
   card: 'acc_forex',
   forex: 'acc_forex',
   bank: 'acc_uk_bank',
+  revolut: 'acc_revolut',
 };
 
 const CATEGORY_WORDS = {
@@ -510,6 +511,29 @@ function titleCase(s) {
   return s.replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+function wageMerchant(blob) {
+  if (/love\s*-?\s*dessert/.test(blob)) return 'Love Desserts';
+  if (/wage|salary|payday/.test(blob)) return 'Wages';
+  return null;
+}
+
+function incomeResult(text, amount, merchant, acctWord) {
+  return {
+    ok: true,
+    kind: 'income',
+    route: '/transactions',
+    draft: {
+      amount: pence(amount),
+      merchant,
+      category: 'misc',
+      accountId: ACCOUNT_WORDS[acctWord] || 'acc_revolut',
+      note: 'Wages',
+      type: 'income',
+    },
+    echo: text,
+  };
+}
+
 function parseCommand(text) {
   const t = clean(text);
   if (!t) return { ok: false, reason: 'empty' };
@@ -539,6 +563,12 @@ function parseCommand(text) {
     };
   }
 
+  m = t.match(/^(?:received|got|earned|got paid|was paid) (?:£ )?([\d.]+)/);
+  if (m) {
+    const acctWord = t.match(/\b(cash|card|forex|bank|revolut)\b/)?.[1];
+    return incomeResult(text, m[1], wageMerchant(t) || 'Love Desserts', acctWord);
+  }
+
   // --- loan disbursement ----------------------------------------------
   m = t.match(
     /^(canara|bank)?\s*disbursed ([\d,]+) (?:rupees|inr|rs)(?: (?:toward|towards|for) (.+))?$/
@@ -562,6 +592,8 @@ function parseCommand(text) {
   );
   if (m) {
     const [, amt, acctWord, at, forWhat] = m;
+    const wage = wageMerchant(t);
+    if (wage) return incomeResult(text, amt, wage, acctWord);
     const hit = lookup(at) || lookup(forWhat);
     const category =
       hit?.category ||
@@ -588,6 +620,8 @@ function parseCommand(text) {
   if (m) {
     const [, amt, word, acctWord] = m;
     const hit = lookup(word);
+    const wage = wageMerchant(word) || wageMerchant(t);
+    if (wage) return incomeResult(text, amt, wage, acctWord);
     return {
       ok: true,
       kind: 'expense',
@@ -911,6 +945,7 @@ function StoreProvider({ children }) {
           merchant: t.merchant,
           note: t.note || '',
           occurred_at: t.date || today,
+          type: t.type || 'expense',
         }),
       });
       const data = await res.json().catch(() => null);
@@ -925,10 +960,11 @@ function StoreProvider({ children }) {
       return data.transaction;
     }
     capture();
-    const tx = { id: nextId('t'), type: 'expense', note: '', ...t };
+    const tx = { id: nextId('t'), type: t.type || 'expense', note: '', ...t };
     setTransactions((xs) => [tx, ...xs]);
+    const signed = tx.type === 'income' ? tx.amount : -tx.amount;
     setAccounts((xs) =>
-      xs.map((a) => (a.id === tx.accountId ? { ...a, balance: a.balance - tx.amount } : a))
+      xs.map((a) => (a.id === tx.accountId ? { ...a, balance: a.balance + signed } : a))
     );
     say(`Saved — ${tx.merchant}`);
     return tx;
@@ -1007,29 +1043,45 @@ function StoreProvider({ children }) {
     say('Shift saved');
   };
 
-  const toggleShiftPaid = (id) => {
-    capture();
-    let becamePaid = false;
-    setShifts((xs) =>
-      xs.map((s) => {
-        if (s.id !== id) return s;
-        becamePaid = !s.paid;
-        return { ...s, paid: !s.paid };
-      })
-    );
-    const s = shifts.find((x) => x.id === id);
-    if (s) {
-      const amount = Math.round(((s.minutes - s.breakMinutes) * s.rate) / 60);
-      const bank = matchAccount(accounts, 'acc_uk_bank');
-      setAccounts((xs) =>
-        xs.map((a) =>
-          a.id === (bank?.id || 'acc_uk_bank')
-            ? { ...a, balance: a.balance + (becamePaid ? amount : -amount) }
-            : a
-        )
-      );
-      say(becamePaid ? 'Marked paid — added to UK bank' : 'Marked unpaid');
+  const toggleShiftPaid = async (id) => {
+    const current = shifts.find((x) => x.id === id);
+    if (!current) return;
+    const nextPaid = !current.paid;
+    const amount = Math.round(((current.minutes - current.breakMinutes) * current.rate) / 60);
+
+    if (live) {
+      const res = await fetch('/api/shifts', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, paid: nextPaid }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        say('Could not update pay', false);
+        return;
+      }
+      setShifts((xs) => xs.map((row) => (row.id === id ? { ...row, paid: nextPaid } : row)));
+      if (data?.transaction) setTransactions((xs) => [data.transaction, ...xs]);
+      if (data?.removedTransactionId) {
+        setTransactions((xs) => xs.filter((t) => t.id !== data.removedTransactionId));
+      }
+      if (data?.accounts) setAccounts(data.accounts);
+      say(nextPaid ? 'Marked paid — wages in' : 'Marked unpaid');
+      return;
     }
+
+    capture();
+    setShifts((xs) => xs.map((row) => (row.id === id ? { ...row, paid: nextPaid } : row)));
+    const payAccount =
+      matchAccount(accounts, 'acc_revolut') || matchAccount(accounts, 'acc_uk_bank');
+    setAccounts((xs) =>
+      xs.map((a) =>
+        a.id === (payAccount?.id || 'acc_uk_bank')
+          ? { ...a, balance: a.balance + (nextPaid ? amount : -amount) }
+          : a
+      )
+    );
+    say(nextPaid ? 'Marked paid — wages in' : 'Marked unpaid');
   };
 
   const addDisbursement = (dis) => {
@@ -2287,7 +2339,7 @@ function Work({ nav }) {
             </span>
           </button>
           <p className="note" style={{ marginTop: 20, textAlign: 'center' }}>
-            Wages only count as money once you mark them paid.
+            Wages only count as money once you mark them paid. Type received 199.50 love desserts if you want Command instead.
           </p>
         </>
       ) : null}
@@ -2358,7 +2410,7 @@ function Work({ nav }) {
             <Leader k="Received" v={gbp(f.received)} />
             <Leader k="Still owed" v={gbp(f.expected - f.received)} total />
             <p className="note" style={{ marginTop: 12 }}>
-              Marking a shift paid adds it to your UK bank. Until then it stays out of safe-to-spend.
+              Tick paid when Love Desserts pays you. That adds wages once. Don’t also type the same amount in Command.
             </p>
           </Section>
         </>
@@ -2426,7 +2478,7 @@ function Transactions({ nav }) {
   const [editing, setEditing] = useState(null);
   const [draftEdit, setDraftEdit] = useState(null);
 
-  const preview = nav.preview?.kind === 'expense' ? nav.preview : null;
+  const preview = nav.preview?.kind === 'expense' || nav.preview?.kind === 'income' ? nav.preview : null;
   const d = preview?.draft;
 
   const list = useMemo(() => {
@@ -2487,10 +2539,14 @@ function Transactions({ nav }) {
               { k: 'Date', v: 'Today' },
               ...(d.note ? [{ k: 'Note', v: d.note }] : []),
             ]}
-            effect={`${gbp(s.safe)} → ${gbp(s.safe - d.amount)}`}
+            effect={
+              preview.kind === 'income'
+                ? `${gbp(s.safe)} → ${gbp(s.safe + d.amount)}`
+                : `${gbp(s.safe)} → ${gbp(s.safe - d.amount)}`
+            }
             confirmLabel="Save it"
             onConfirm={() => {
-              s.addTransaction({ ...d, date: s.today });
+              s.addTransaction({ ...d, type: preview.kind === 'income' ? 'income' : 'expense', date: s.today });
               nav.setPreview(null);
             }}
             onDismiss={() => nav.setPreview(null)}

@@ -1,4 +1,4 @@
-export type ParseKind = "question" | "shift" | "loan" | "expense";
+export type ParseKind = "question" | "shift" | "loan" | "expense" | "income";
 
 export type ParseResult =
   | { ok: false; reason: "empty" | "nomatch"; echo?: string }
@@ -28,6 +28,7 @@ const ACCOUNT_WORDS: Record<string, string> = {
   card: "acc_forex",
   forex: "acc_forex",
   bank: "acc_uk_bank",
+  revolut: "acc_revolut",
 };
 
 const CATEGORY_WORDS: Record<string, string> = {
@@ -58,6 +59,29 @@ function titleCase(s: string) {
   return s.replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+function wageMerchant(blob: string) {
+  if (/love\s*-?\s*dessert/.test(blob)) return "Love Desserts";
+  if (/wage|salary|payday/.test(blob)) return "Wages";
+  return null;
+}
+
+function incomeResult(text: string, amount: string, merchant: string, acctWord?: string): ParseResult {
+  return {
+    ok: true,
+    kind: "income",
+    route: "/transactions",
+    draft: {
+      amount: pence(amount),
+      merchant,
+      category: "misc",
+      accountId: (acctWord && ACCOUNT_WORDS[acctWord]) || "acc_revolut",
+      note: "Wages",
+      type: "income",
+    },
+    echo: text,
+  };
+}
+
 export function parseCommand(text: string): ParseResult {
   const t = clean(text);
   if (!t) return { ok: false, reason: "empty" };
@@ -77,6 +101,12 @@ export function parseCommand(text: string): ParseResult {
       draft: { minutes: Math.round(parseFloat(m[1]) * 60), when: m[2] || "today" },
       echo: text,
     };
+  }
+
+  m = t.match(/^(?:received|got|earned|got paid|was paid) (?:£ )?([\d.]+)/);
+  if (m?.[1]) {
+    const acctWord = t.match(/\b(cash|card|forex|bank|revolut)\b/)?.[1];
+    return incomeResult(text, m[1], wageMerchant(t) || "Love Desserts", acctWord);
   }
 
   m = t.match(/^(canara|bank)?\s*disbursed ([\d,]+) (?:rupees|inr|rs)(?: (?:toward|towards|for) (.+))?$/);
@@ -101,6 +131,8 @@ export function parseCommand(text: string): ParseResult {
     const acctWord = m[2];
     const at = m[3];
     const forWhat = m[4];
+    const wage = wageMerchant(t);
+    if (wage) return incomeResult(text, amt, wage, acctWord);
     const hit = lookup(at) || lookup(forWhat);
     const category = hit?.category || (forWhat && CATEGORY_WORDS[forWhat.trim().split(" ")[0] ?? ""]) || "misc";
     const merchant = at ? titleCase(at.trim()) : hit?.merchant || (forWhat ? titleCase(forWhat) : "Unlabelled");
@@ -125,6 +157,8 @@ export function parseCommand(text: string): ParseResult {
     const word = m[2];
     const acctWord = m[3];
     const hit = lookup(word);
+    const wage = wageMerchant(word) || wageMerchant(t);
+    if (wage) return incomeResult(text, amt, wage, acctWord);
     return {
       ok: true,
       kind: "expense",
