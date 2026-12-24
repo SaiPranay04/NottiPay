@@ -709,6 +709,8 @@ function StoreProvider({ children }) {
         setTransactions(data.transactions);
         setCommitments(data.commitments);
         if (data.loan) setLoan(data.loan);
+        if (data.employer) setEmployer(data.employer);
+        if (data.shifts) setShifts(data.shifts);
         if (data.categories?.length) setCategories(data.categories);
         if (data.budgets?.length) setBudgets(data.budgets);
         if (data.profile) setProfile({ ...mock.profile, ...data.profile });
@@ -1827,13 +1829,25 @@ function Command({ nav }) {
   const account = matchAccount(s.accounts, chip.accountId) || s.accounts.find((a) => a.id === chip.accountId);
   const padMinor = toMinor(pad);
 
-  const submit = () => {
+  const submit = async () => {
     if (!text.trim()) return;
     if (s.settings.offline) {
       s.say('Queued — will parse when you’re back', false);
       return;
     }
-    const r = parseCommand(text);
+    let r = parseCommand(text);
+    if (!r.ok && s.settings.groqEnabled) {
+      try {
+        const res = await fetch('/api/command', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text }),
+        });
+        r = await res.json();
+      } catch {
+        /* keep rules miss */
+      }
+    }
     if (!r.ok) {
       setMiss(true);
       return;
@@ -2533,7 +2547,13 @@ function Transactions({ nav }) {
                 <Row
                   key={t.id}
                   title={t.merchant}
-                  sub={t.type === 'income' ? 'Money in' : catName(t.category)}
+                  sub={
+                    t.type === 'income'
+                      ? 'Money in'
+                      : t.type === 'transfer'
+                        ? 'Transfer'
+                        : catName(t.category)
+                  }
                   marks={
                     <>
                       <span className="dot" />

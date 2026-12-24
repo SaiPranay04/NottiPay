@@ -11,6 +11,7 @@ out
 .DS_Store
 *.log
 data/.local-db.json
+data to be entered/
 
 # design leftovers — not needed to run or deploy
 Claude_UI_Mega_Prompt.md

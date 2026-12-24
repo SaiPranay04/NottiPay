@@ -85,6 +85,8 @@ export async function loadWorkspace(supabase: SupabaseClient, user: { id: string
     commitmentsRes,
     loansRes,
     eventsRes,
+    employersRes,
+    shiftsRes,
   ] = await Promise.all([
     supabase.from("profiles").select("*").eq("user_id", user.id).single(),
     supabase.from("accounts").select("*").eq("user_id", user.id).eq("archived", false).order("created_at"),
@@ -94,6 +96,8 @@ export async function loadWorkspace(supabase: SupabaseClient, user: { id: string
     supabase.from("commitments").select("*").eq("user_id", user.id).order("due_date"),
     supabase.from("loans").select("*").eq("user_id", user.id).limit(1),
     supabase.from("loan_events").select("*").eq("user_id", user.id).order("occurred_at", { ascending: false }),
+    supabase.from("employers").select("*").eq("user_id", user.id).order("created_at"),
+    supabase.from("shifts").select("*").eq("user_id", user.id).order("work_date", { ascending: false }),
   ]);
 
   const firstError =
@@ -104,7 +108,9 @@ export async function loadWorkspace(supabase: SupabaseClient, user: { id: string
     txRes.error ||
     commitmentsRes.error ||
     loansRes.error ||
-    eventsRes.error;
+    eventsRes.error ||
+    employersRes.error ||
+    shiftsRes.error;
   if (firstError) throw firstError;
 
   const profile = profileRes.data;
@@ -115,6 +121,8 @@ export async function loadWorkspace(supabase: SupabaseClient, user: { id: string
   const commitments = (commitmentsRes.data ?? []) as CommitmentRow[];
   const loanRow = ((loansRes.data ?? []) as LoanRow[])[0];
   const events = (eventsRes.data ?? []) as LoanEventRow[];
+  const employerRow = (employersRes.data ?? [])[0];
+  const shiftRows = shiftsRes.data ?? [];
 
   const nextPayday = profile?.next_payday || today;
 
@@ -178,5 +186,26 @@ export async function loadWorkspace(supabase: SupabaseClient, user: { id: string
             })),
         }
       : null,
+    employer: employerRow
+      ? {
+          id: employerRow.id,
+          name: employerRow.name,
+          role: employerRow.role || "",
+          location: employerRow.location || "",
+          rate: employerRow.hourly_rate_minor,
+          payFrequency: "Weekly",
+          payday: "When paid",
+        }
+      : null,
+    shifts: shiftRows.map((shift) => ({
+      id: shift.id,
+      date: shift.work_date,
+      employerId: shift.employer_id,
+      minutes: shift.worked_minutes,
+      breakMinutes: shift.unpaid_break_minutes || 0,
+      rate: shift.hourly_rate_minor,
+      paid: shift.paid,
+      note: "",
+    })),
   };
 }
