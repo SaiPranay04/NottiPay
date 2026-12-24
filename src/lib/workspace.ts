@@ -88,7 +88,7 @@ export async function loadWorkspace(supabase: SupabaseClient, user: { id: string
     employersRes,
     shiftsRes,
   ] = await Promise.all([
-    supabase.from("profiles").select("*").eq("user_id", user.id).single(),
+    supabase.from("profiles").select("*").eq("user_id", user.id).maybeSingle(),
     supabase.from("accounts").select("*").eq("user_id", user.id).eq("archived", false).order("created_at"),
     supabase.from("categories").select("*").eq("user_id", user.id),
     supabase.from("budgets").select("*").eq("user_id", user.id),
@@ -108,12 +108,12 @@ export async function loadWorkspace(supabase: SupabaseClient, user: { id: string
     txRes.error ||
     commitmentsRes.error ||
     loansRes.error ||
-    eventsRes.error ||
-    employersRes.error ||
-    shiftsRes.error;
+    eventsRes.error;
   if (firstError) throw firstError;
 
   const profile = profileRes.data;
+  const employerRow = employersRes.error ? null : (employersRes.data ?? [])[0];
+  const shiftRows = shiftsRes.error ? [] : (shiftsRes.data ?? []);
   const accounts = (accountsRes.data ?? []) as AccountRow[];
   const categories = categoriesRes.data ?? [];
   const budgets = budgetsRes.data ?? [];
@@ -121,8 +121,6 @@ export async function loadWorkspace(supabase: SupabaseClient, user: { id: string
   const commitments = (commitmentsRes.data ?? []) as CommitmentRow[];
   const loanRow = ((loansRes.data ?? []) as LoanRow[])[0];
   const events = (eventsRes.data ?? []) as LoanEventRow[];
-  const employerRow = (employersRes.data ?? [])[0];
-  const shiftRows = shiftsRes.data ?? [];
 
   const nextPayday = profile?.next_payday || today;
 

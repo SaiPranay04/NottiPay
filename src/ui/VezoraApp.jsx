@@ -696,33 +696,43 @@ function StoreProvider({ children }) {
     };
   }, []);
 
+  const applyLive = (data) => {
+    if (!data || data.mode !== 'live') return false;
+    setLive(true);
+    setAuthEmail(data.email || null);
+    setAccounts(data.accounts);
+    setTransactions(data.transactions);
+    setCommitments(data.commitments);
+    if (data.loan) setLoan(data.loan);
+    if (data.employer) setEmployer(data.employer);
+    if (data.shifts) setShifts(data.shifts);
+    if (data.categories?.length) setCategories(data.categories);
+    if (data.budgets?.length) setBudgets(data.budgets);
+    if (data.profile) setProfile({ ...mock.profile, ...data.profile });
+    setToday(data.today);
+    setNow(new Date().toISOString());
+    setSettings((s) => ({
+      ...s,
+      ...data.settings,
+      theme: s.theme,
+      offline: false,
+      demoJob: false,
+    }));
+    return true;
+  };
+
+  const hydrate = async () => {
+    const res = await fetch('/api/me', { credentials: 'same-origin' });
+    const data = await res.json();
+    applyLive(data);
+    return data;
+  };
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch('/api/me');
-        const data = await res.json();
-        if (cancelled || !data || data.mode !== 'live') return;
-        setLive(true);
-        setAuthEmail(data.email || null);
-        setAccounts(data.accounts);
-        setTransactions(data.transactions);
-        setCommitments(data.commitments);
-        if (data.loan) setLoan(data.loan);
-        if (data.employer) setEmployer(data.employer);
-        if (data.shifts) setShifts(data.shifts);
-        if (data.categories?.length) setCategories(data.categories);
-        if (data.budgets?.length) setBudgets(data.budgets);
-        if (data.profile) setProfile({ ...mock.profile, ...data.profile });
-        setToday(data.today);
-        setNow(new Date().toISOString());
-        setSettings((s) => ({
-          ...s,
-          ...data.settings,
-          theme: s.theme,
-          offline: false,
-          demoJob: false,
-        }));
+        await hydrate();
       } catch {
         /* stay on the in-browser demo */
       } finally {
@@ -732,6 +742,8 @@ function StoreProvider({ children }) {
     return () => {
       cancelled = true;
     };
+    // hydrate once on first paint
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // ---- derived ----------------------------------------------------
@@ -1179,6 +1191,7 @@ function StoreProvider({ children }) {
     setAccountBalance,
     setSetting,
     signOut,
+    hydrate,
     toast,
     setToast,
     restore,
@@ -3355,8 +3368,12 @@ function Shell() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('signedin')) {
-      s.say('Signed in', false);
       window.history.replaceState({}, '', '/');
+      s.hydrate()
+        .then((data) => {
+          s.say(data?.mode === 'live' ? 'Signed in' : 'Session saved — refresh if the board still looks like demo', false);
+        })
+        .catch(() => s.say('Signed in — refresh if the board still looks like demo', false));
     }
     if (params.get('auth') === 'error') {
       s.say('Sign-in link failed — request a new one', false);

@@ -11,7 +11,7 @@ export async function GET() {
 
   const { supabase, user } = await currentUser();
   if (!supabase || !user) {
-    return NextResponse.json({ ok: true, mode: "demo" });
+    return NextResponse.json({ ok: true, mode: "demo", reason: "no_session" });
   }
 
   try {
