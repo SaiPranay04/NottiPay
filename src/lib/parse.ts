@@ -65,7 +65,51 @@ function wageMerchant(blob: string) {
   return null;
 }
 
+export function isMoneyIn(blob: string) {
+  const t = blob.toLowerCase();
+  if (/^(?:rec[ei]+v[ei]*d|got|earned|got paid|was paid)\b/.test(t)) return true;
+  if (/\b(?:paid me|gave me|sent me)\b/.test(t)) return true;
+  if (/\bfrom [a-z]/.test(t) && !/\b(lidl|tesco|greggs|aldi|amazon|primark)\b/.test(t)) return true;
+  return false;
+}
+
+function fromWho(blob: string) {
+  const m = blob.match(/\bfrom ([a-z][a-z' -]{0,40}?)(?:\s+for\b|\s+on\b|$)/);
+  if (!m?.[1]) return null;
+  return titleCase(m[1].replace(/\s+/g, " ").trim());
+}
+
+function moneyInResult(text: string, t: string): ParseResult | null {
+  if (!isMoneyIn(t)) return null;
+  const amt = t.match(/(?:£\s*)?([\d]+(?:\.\d{1,2})?)/);
+  if (!amt?.[1]) return null;
+  const wage = wageMerchant(t);
+  const who = fromWho(t);
+  const acctWord = t.match(/\b(cash|card|forex|bank|revolut)\b/)?.[1];
+  const forWhat = t.match(/\bfor (.+)$/)?.[1];
+  const firstFor = forWhat?.trim().split(" ")[0] ?? "";
+  const category =
+    (firstFor && CATEGORY_WORDS[firstFor]) ||
+    (/bus|tram|uber|bolt|transport/.test(t) ? "transport" : "misc");
+  return {
+    ok: true,
+    kind: "income",
+    route: "/transactions",
+    draft: {
+      amount: pence(amt[1]),
+      merchant: who || wage || "Money in",
+      category,
+      accountId: (acctWord && ACCOUNT_WORDS[acctWord]) || (wage ? "acc_revolut" : "acc_cash_gbp"),
+      note: forWhat ? titleCase(forWhat.replace(/^the /, "")) : wage ? "Wages" : "",
+      type: "income",
+    },
+    echo: text,
+  };
+}
+
 function incomeResult(text: string, amount: string, merchant: string, acctWord?: string): ParseResult {
+  const t = clean(text);
+  const wage = wageMerchant(t);
   return {
     ok: true,
     kind: "income",
@@ -73,9 +117,9 @@ function incomeResult(text: string, amount: string, merchant: string, acctWord?:
     draft: {
       amount: pence(amount),
       merchant,
-      category: "misc",
-      accountId: (acctWord && ACCOUNT_WORDS[acctWord]) || "acc_revolut",
-      note: "Wages",
+      category: /bus|tram|uber|bolt|transport/.test(t) ? "transport" : "misc",
+      accountId: (acctWord && ACCOUNT_WORDS[acctWord]) || (wage ? "acc_revolut" : "acc_cash_gbp"),
+      note: wage ? "Wages" : "",
       type: "income",
     },
     echo: text,
@@ -103,11 +147,8 @@ export function parseCommand(text: string): ParseResult {
     };
   }
 
-  m = t.match(/^(?:received|got|earned|got paid|was paid) (?:£ )?([\d.]+)/);
-  if (m?.[1]) {
-    const acctWord = t.match(/\b(cash|card|forex|bank|revolut)\b/)?.[1];
-    return incomeResult(text, m[1], wageMerchant(t) || "Love Desserts", acctWord);
-  }
+  const moneyIn = moneyInResult(text, t);
+  if (moneyIn) return moneyIn;
 
   m = t.match(/^(canara|bank)?\s*disbursed ([\d,]+) (?:rupees|inr|rs)(?: (?:toward|towards|for) (.+))?$/);
   if (m?.[2]) {
