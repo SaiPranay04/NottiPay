@@ -12,6 +12,15 @@ const Patch = z.object({
   paid: z.boolean(),
 });
 
+type BankAccount = {
+  id: string;
+  kind: string;
+  currency: string;
+  name: string;
+  balance_minor: number;
+  include_in_safe_spend: boolean;
+};
+
 async function loadAccounts(
   supabase: NonNullable<Awaited<ReturnType<typeof currentUser>>["supabase"]>,
   userId: string,
@@ -22,12 +31,10 @@ async function loadAccounts(
     .eq("user_id", userId)
     .eq("archived", false);
   if (error) throw error;
-  return data ?? [];
+  return (data ?? []) as BankAccount[];
 }
 
-function wageAccount(
-  accounts: { id: string; kind: string; currency: string; name: string }[],
-) {
+function wageAccount(accounts: BankAccount[]) {
   return matchAccount(accounts, "acc_revolut") || matchAccount(accounts, "acc_uk_bank");
 }
 
